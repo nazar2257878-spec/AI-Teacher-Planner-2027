@@ -32,8 +32,8 @@ button.secondary{background:#e8f0eb;color:var(--green);border:1px solid var(--li
 <h2>Cloud Sync – இணையச் சேமிப்பு</h2>
 <div class="notice">உங்கள் தனிப்பட்ட ஆசிரியர் கணக்கில் உள்நுழைந்து பாடத்திட்டங்கள், பாடக்குறிப்புகள், கைந்நூல்கள் மற்றும் நாட்காட்டியை ஒத்திசைக்கலாம். முதல் முறையாகப் பயன்படுத்துவதற்கு கீழே உள்ள SQL அமைப்பை Supabase SQL Editor-ல் ஒருமுறை இயக்க வேண்டும்.</div>
 <div class="grid">
-<div><label>மின்னஞ்சல்</label><input autocomplete="username" id="cloudEmail" placeholder="உங்கள் மின்னஞ்சல்" type="email"/></div>
-<div><label>கடவுச்சொல்</label><input autocomplete="current-password" id="cloudPassword" placeholder="குறைந்தது 8 எழுத்துகள்" type="password"/></div>
+<div><label>மின்னஞ்சல்</label><input autocomplete="email" autocapitalize="none" spellcheck="false" inputmode="email" id="cloudEmail" placeholder="உங்கள் மின்னஞ்சல்" type="email" required/></div>
+<div><label>கடவுச்சொல்</label><input autocomplete="new-password" id="cloudPassword" placeholder="குறைந்தது 8 எழுத்துகள்" type="password" minlength="8" required/></div>
 </div>
 <div class="actions">
 <button class="primary" onclick="cloudSignUp()">கணக்கு உருவாக்கு</button>
@@ -62,7 +62,7 @@ button.secondary{background:#e8f0eb;color:var(--green);border:1px solid var(--li
 <div class="card"><b>வாராந்த பாடக்குறிப்பு</b><p class="small">நோக்கங்கள் முதல் மதிப்பீடு வரை.</p></div>
 <div class="card"><b>கைந்நூல் மற்றும் நாட்காட்டி</b><p class="small">PDF / Word / படக் கோப்புகளைச் சேமிக்கலாம்.</p></div>
 </div>
-<div class="notice"><b>சேமிப்பு குறிப்பு:</b> இந்த ஆரம்பப் பதிப்பு தரவுகளை இந்தக் கைப்பேசி/கணினியின் உலாவியில் சேமிக்கிறது. இணையக் கணக்கு அல்லது சேவையகம் தேவையில்லை. உலாவித் தரவை அழித்தால் இழப்பு ஏற்படலாம்; எனவே காப்புப் பிரதியை அடிக்கடி பதிவிறக்கவும். பல சாதனங்களுக்கிடையிலான Cloud ஒத்திசைவு இந்தப் பதிப்பில் இன்னும் இணைக்கப்படவில்லை.</div>
+<div class="notice"><b>சேமிப்பு குறிப்பு:</b> செயலித் தரவுகள் இந்த உலாவியிலும் சேமிக்கப்படுகின்றன. Cloud Sync பயன்படுத்த Supabase ஆசிரியர் கணக்கில் உள்நுழைந்து “இப்போது ஒத்திசை” என்பதை அழுத்தவும். உலாவித் தரவை அழிப்பதற்கு முன் காப்புப் பிரதியைப் பதிவிறக்கவும்.</div>
 <p class="status" id="counts"></p>
 </div>
 <div class="page hidden" id="profile">
@@ -219,28 +219,58 @@ function dataUrlBlob(url){const [head,b64]=url.split(',');const mime=(head.match
 async function attachmentBlob(item){if(item.file_id){const b=await getAttachment(item.file_id);if(b)return b}if(item.data)return dataUrlBlob(item.data);throw new Error('இந்தக் கோப்பின் உள்ளக நகல் கிடைக்கவில்லை. மீண்டும் பதிவேற்றவும்.')}
 async function migrateLegacyAttachments(){for(const group of ['books','calendars'])for(const item of data[group]||[]){if(item.data&&!item.file_id){item.file_id='file_'+Date.now()+'_'+Math.random().toString(36).slice(2);await putAttachment(item.file_id,dataUrlBlob(item.data));delete item.data}}persist()}
 function cloudMsg(t,good=true){const el=document.getElementById('cloudStatus');if(el){el.textContent=t;el.className=good?'small status':'small';}}
+function cloudCredentials(){
+  const email=(cloudEmail.value||'').trim().toLowerCase();
+  const password=cloudPassword.value||'';
+  if(!email){cloudMsg('உங்கள் மின்னஞ்சல் முகவரியை உள்ளிடுங்கள்.',false);cloudEmail.focus();return null;}
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){cloudMsg('சரியான மின்னஞ்சல் முகவரியை உள்ளிடுங்கள்.',false);cloudEmail.focus();return null;}
+  if(password.length<8){cloudMsg('கடவுச்சொல் குறைந்தது 8 எழுத்துகள் கொண்டிருக்க வேண்டும்.',false);cloudPassword.focus();return null;}
+  return {email,password};
+}
+function cloudFriendlyError(error,action){
+  const msg=String(error?.message||error||'தெரியாத பிழை');
+  const low=msg.toLowerCase();
+  if(low.includes('already registered')||low.includes('already been registered')||low.includes('user already'))return 'இந்த மின்னஞ்சலில் ஏற்கனவே கணக்கு இருக்கலாம். “உள்நுழை” பொத்தானைப் பயன்படுத்துங்கள்.';
+  if(low.includes('invalid login credentials'))return 'மின்னஞ்சல் அல்லது கடவுச்சொல் தவறாக உள்ளது. மீண்டும் சரிபார்க்கவும்.';
+  if(low.includes('email not confirmed'))return 'மின்னஞ்சல் இன்னும் உறுதிப்படுத்தப்படவில்லை. உங்கள் Inbox / Spam-இல் வந்த உறுதிப்படுத்தல் இணைப்பைத் திறக்கவும்.';
+  if(low.includes('password should be at least'))return 'கடவுச்சொல் குறைந்தது 8 எழுத்துகள் இருக்க வேண்டும்.';
+  if(low.includes('rate limit')||low.includes('too many requests'))return 'பலமுறை முயற்சி செய்யப்பட்டதால் தற்காலிக வரம்பு ஏற்பட்டுள்ளது. சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.';
+  if(low.includes('failed to fetch')||low.includes('network'))return 'இணைய இணைப்பில் சிக்கல். இணையத்தைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.';
+  return action+' முடியவில்லை: '+msg;
+}
 async function cloudSignUp(){
-  if(!supabaseClient)return cloudMsg('Supabase library ஏற்றப்படவில்லை. இணைய இணைப்பைச் சரிபார்க்கவும்.',false);
-  const email=cloudEmail.value.trim(),password=cloudPassword.value;
-  if(!email||password.length<8)return cloudMsg('மின்னஞ்சலும் குறைந்தது 8 எழுத்துக் கடவுச்சொல்லும் தேவை.',false);
-  const {data:res,error}=await supabaseClient.auth.signUp({email,password});
-  if(error)return cloudMsg('கணக்கு உருவாக்க முடியவில்லை: '+error.message,false);
-  cloudUser=res.user||null;
-  cloudMsg(res.session?'கணக்கு உருவாக்கப்பட்டது; உள்நுழைந்துள்ளீர்கள்.':'கணக்கு உருவாக்கப்பட்டது. மின்னஞ்சல் உறுதிப்படுத்தல் இணைப்பைத் திறந்து பின்னர் உள்நுழையவும்.');
-  if(res.session){await cloudSync();}
+  if(!supabaseClient)return cloudMsg('Supabase சேவை ஏற்றப்படவில்லை. இணைய இணைப்பைச் சரிபார்த்து பக்கத்தை மீண்டும் திறக்கவும்.',false);
+  const credentials=cloudCredentials();if(!credentials)return;
+  cloudMsg('கணக்கு உருவாக்கப்படுகிறது…');
+  try{
+    const {data:res,error}=await supabaseClient.auth.signUp({
+      email:credentials.email,
+      password:credentials.password,
+      options:{emailRedirectTo:'https://nazar2257878-spec.github.io/AI-Teacher-Planner-2027/'}
+    });
+    if(error){cloudMsg(cloudFriendlyError(error,'கணக்கு உருவாக்கம்'),false);return;}
+    if(res.user && Array.isArray(res.user.identities) && res.user.identities.length===0){
+      cloudMsg('இந்த மின்னஞ்சலில் ஏற்கனவே கணக்கு இருக்கலாம். “உள்நுழை” பொத்தானைப் பயன்படுத்துங்கள்.',false);return;
+    }
+    cloudUser=res.user||null;
+    if(res.session){cloudMsg('கணக்கு உருவாக்கப்பட்டது; உள்நுழைந்துள்ளீர்கள். Cloud ஒத்திசைவு தொடங்குகிறது.');await cloudSync();}
+    else{cloudMsg('கணக்கு உருவாக்கப்பட்டது. உங்கள் மின்னஞ்சல் Inbox / Spam-இல் வந்த உறுதிப்படுத்தல் இணைப்பைத் திறக்கவும். பின்னர் இங்கு வந்து “உள்நுழை” என்பதை அழுத்துங்கள்.');}
+  }catch(error){cloudMsg(cloudFriendlyError(error,'கணக்கு உருவாக்கம்'),false);}
 }
 async function cloudSignIn(){
-  if(!supabaseClient)return cloudMsg('Supabase library ஏற்றப்படவில்லை. இணைய இணைப்பைச் சரிபார்க்கவும்.',false);
-  const email=cloudEmail.value.trim(),password=cloudPassword.value;
-  const {data:res,error}=await supabaseClient.auth.signInWithPassword({email,password});
-  if(error)return cloudMsg('உள்நுழைவு தோல்வி: '+error.message,false);
-  cloudUser=res.user;cloudMsg('உள்நுழைந்துள்ளீர்கள்: '+email);await cloudSync();
+  if(!supabaseClient)return cloudMsg('Supabase சேவை ஏற்றப்படவில்லை. இணைய இணைப்பைச் சரிபார்த்து பக்கத்தை மீண்டும் திறக்கவும்.',false);
+  const credentials=cloudCredentials();if(!credentials)return;
+  cloudMsg('உள்நுழைகிறது…');
+  try{
+    const {data:res,error}=await supabaseClient.auth.signInWithPassword(credentials);
+    if(error){cloudMsg(cloudFriendlyError(error,'உள்நுழைவு'),false);return;}
+    cloudUser=res.user;cloudMsg('உள்நுழைந்துள்ளீர்கள்: '+credentials.email+' — Cloud ஒத்திசைவு தொடங்குகிறது.');await cloudSync();
+  }catch(error){cloudMsg(cloudFriendlyError(error,'உள்நுழைவு'),false);}
 }
 async function cloudSignOut(){
-  if(!supabaseClient)return;
-  const {error}=await supabaseClient.auth.signOut();
-  if(error)return cloudMsg('வெளியேற முடியவில்லை: '+error.message,false);
-  cloudUser=null;cloudMsg('கணக்கிலிருந்து வெளியேறிவிட்டீர்கள்.');
+  if(!supabaseClient)return cloudMsg('Supabase சேவை ஏற்றப்படவில்லை.',false);
+  try{const {error}=await supabaseClient.auth.signOut();if(error){cloudMsg(cloudFriendlyError(error,'வெளியேற்றம்'),false);return;}cloudUser=null;cloudMsg('கணக்கிலிருந்து வெளியேறிவிட்டீர்கள்.');}
+  catch(error){cloudMsg(cloudFriendlyError(error,'வெளியேற்றம்'),false);}
 }
 async function cloudSync(){
   if(!supabaseClient)return cloudMsg('Supabase library கிடைக்கவில்லை.',false);
@@ -252,14 +282,29 @@ async function cloudSync(){
     const {data:remoteRows,error:remoteErr}=await supabaseClient.from('teacher_planner_data').select('payload,updated_at').eq('user_id',user.id).limit(1);
     if(remoteErr)throw remoteErr;
     const localHasData=!!(data.profile?.school||data.profile?.teacher||data.plans?.length||data.notes?.length||data.books?.length||data.calendars?.length||data.dates);
-    if(remoteRows&&remoteRows[0]?.payload&&!localHasData){
-      data={...data,...remoteRows[0].payload};persist();render();
+    // புதிய இணைய முகவரியில் உள்ளூர் சேமிப்பு காலியாக இருந்தால் Cloud நகலை முதலில் ஏற்றுக.
+    const remotePayload=remoteRows&&remoteRows[0]?.payload;
+    if(remotePayload&&!localHasData){
+      data={...data,...remotePayload};
+      persist();
+      cloudMsg('Cloud-இல் உள்ள பதிவுகள் பெறப்பட்டன. கோப்புகளை மீட்டெடுக்கிறது…');
     }
-    // Upload attachments from IndexedDB to the user's private Storage folder.
+    // Cloud-இல் ஏற்கனவே உள்ள PDF/DOCX/படங்களை இந்த இணைய முகவரியின் IndexedDB-க்கு மீட்டெடுக்கவும்.
     for(const group of ['books','calendars']){
       for(let i=0;i<(data[group]||[]).length;i++){
         const item=data[group][i];
-        if(!item.cloud_path){
+        if(item.cloud_path){
+          let localBlob=null;
+          if(item.file_id){try{localBlob=await getAttachment(item.file_id)}catch(_){}}
+          if(!localBlob){
+            const {data:remoteBlob,error:downErr}=await supabaseClient.storage.from('teacher-files').download(item.cloud_path);
+            if(downErr)throw downErr;
+            const newId=item.file_id||('cloud_'+Date.now()+'_'+Math.random().toString(36).slice(2));
+            await putAttachment(newId,remoteBlob);
+            item.file_id=newId;
+          }
+        }else{
+          // பழைய சாதனத்தில் மட்டும் உள்ள கோப்புகளை Cloud-க்கு முதன்முறையாகப் பதிவேற்றுக.
           const blob=await attachmentBlob(item);
           const safe=(item.filename||'file').replace(/[^a-zA-Z0-9._-]/g,'_');
           const path=`${user.id}/${group}/${item.file_id||Date.now()+'_'+i}_${safe}`;
@@ -284,8 +329,10 @@ async function cloudSync(){
       // After successful upload, the just-saved cloud copy is authoritative for this account.
       data={...data,...cloud};
       persist();
+      render();
     }
-    cloudMsg('Cloud ஒத்திசைவு வெற்றிகரமாக முடிந்தது. கடைசியாக: '+new Date().toLocaleString());
+    render();
+    cloudMsg('Cloud ஒத்திசைவு வெற்றிகரமாக முடிந்தது. கைந்நூல்கள், நாட்காட்டி மற்றும் ஆவணங்கள் மீட்டெடுக்கப்பட்டன. கடைசியாக: '+new Date().toLocaleString());
   }catch(e){
     cloudMsg('Cloud ஒத்திசைவு தோல்வி: '+(e.message||String(e))+' — Supabase SQL அமைப்பைச் சரிபார்க்கவும்.',false);
   }
