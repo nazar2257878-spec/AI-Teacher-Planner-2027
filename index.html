@@ -4,6 +4,8 @@
 <head>
 <meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>AI ஆசிரியர் திட்டமிடல் செயலி – 2027</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
 <style>
 :root{--green:#145a43;--light:#eef6f1;--ink:#20312a;--line:#d9e5de;--blue:#245c91}
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans Tamil","Latha",Arial,sans-serif;background:#f4f7f5;color:var(--ink)}
@@ -81,9 +83,13 @@ button.secondary{background:#e8f0eb;color:var(--green);border:1px solid var(--li
 <div><label>வகுப்பு</label><select id="grade"><option>தரம் 1</option><option>தரம் 2</option><option>தரம் 3</option><option>தரம் 4</option><option>தரம் 5</option></select></div>
 <div><label>பாடம்</label><select id="subject"><option>தமிழ்மொழி</option><option>கணிதம்</option><option>சுற்றாடல்</option><option>சமயம்</option><option>ஆங்கிலம்</option><option>இரண்டாம் மொழி</option><option>சுகாதாரம் மற்றும் உடற்கல்வி</option><option>அழகியல்</option></select></div>
 <div><label>தவணை</label><select id="term"><option>முழு வருடம்</option><option>முதலாம் தவணை</option><option>இரண்டாம் தவணை</option><option>மூன்றாம் தவணை</option></select></div></div>
-<label>பாட அலகுகள் / ஆசிரியர் கைந்நூலில் உள்ள தலைப்புகள்</label><textarea id="units" placeholder="ஒவ்வொரு அலகையும் தனித்தனி வரியில் எழுதுக. கைந்நூல்/வழிகாட்டியிலிருந்து சரியான தலைப்புகளை இங்கு இடுக."></textarea>
+<label>பயன்படுத்த வேண்டிய ஆசிரியர் கைந்நூல்</label><select id="planHandbook"><option value="">-- சேமித்த கைந்நூலைத் தேர்ந்தெடுக்கவும் --</option></select>
+<button class="secondary" type="button" onclick="loadSelectedHandbook()">தேர்ந்தெடுத்த கைந்நூலை வாசிக்கவும்</button>
+<div class="small" id="handbookStatus">பாடத்திட்டம் தயாரிக்க முதலில் தொடர்புடைய வகுப்பு மற்றும் பாடத்திற்கான கைந்நூலைத் தேர்ந்தெடுக்கவும்.</div>
+<label>கைந்நூலில் இருந்து பெறப்பட்ட அலகுகள் / தலைப்புகள் (திருத்தலாம்)</label><textarea id="units" placeholder="கைந்நூல் வாசிக்கப்பட்டதும் தலைப்புகள் இங்கு நிரப்பப்படும்."></textarea>
+<label>கைந்நூல் ஆதார உரை (தானாகப் பெறப்படும்)</label><textarea id="handbookText" readonly placeholder="தேர்ந்தெடுத்த கைந்நூலின் வாசிக்கக்கூடிய உரை இங்கு தோன்றும்." style="min-height:150px"></textarea>
 <label>கிடைக்கும் கற்பித்தல் வாரங்கள் / குறிப்புகள்</label><textarea id="planExtra" placeholder="பாடசாலை நாட்காட்டி, விடுமுறை, பரீட்சை, நிகழ்வுகள் போன்றவற்றைக் குறிப்பிடுக."></textarea>
-<button class="primary" onclick="generatePlan()">மாதிரிப் பாடத்திட்டம் உருவாக்கு</button>
+<button class="primary" onclick="generatePlan()">ஆசிரியர் கைந்நூல் அடிப்படையில் பாடத்திட்டம் தயாரி</button>
 <div class="card hidden" id="planOutput"></div>
 </div>
 <div class="page hidden" id="notes">
@@ -282,29 +288,14 @@ async function cloudSync(){
     const {data:remoteRows,error:remoteErr}=await supabaseClient.from('teacher_planner_data').select('payload,updated_at').eq('user_id',user.id).limit(1);
     if(remoteErr)throw remoteErr;
     const localHasData=!!(data.profile?.school||data.profile?.teacher||data.plans?.length||data.notes?.length||data.books?.length||data.calendars?.length||data.dates);
-    // புதிய இணைய முகவரியில் உள்ளூர் சேமிப்பு காலியாக இருந்தால் Cloud நகலை முதலில் ஏற்றுக.
-    const remotePayload=remoteRows&&remoteRows[0]?.payload;
-    if(remotePayload&&!localHasData){
-      data={...data,...remotePayload};
-      persist();
-      cloudMsg('Cloud-இல் உள்ள பதிவுகள் பெறப்பட்டன. கோப்புகளை மீட்டெடுக்கிறது…');
+    if(remoteRows&&remoteRows[0]?.payload&&!localHasData){
+      data={...data,...remoteRows[0].payload};persist();render();
     }
-    // Cloud-இல் ஏற்கனவே உள்ள PDF/DOCX/படங்களை இந்த இணைய முகவரியின் IndexedDB-க்கு மீட்டெடுக்கவும்.
+    // Upload attachments from IndexedDB to the user's private Storage folder.
     for(const group of ['books','calendars']){
       for(let i=0;i<(data[group]||[]).length;i++){
         const item=data[group][i];
-        if(item.cloud_path){
-          let localBlob=null;
-          if(item.file_id){try{localBlob=await getAttachment(item.file_id)}catch(_){}}
-          if(!localBlob){
-            const {data:remoteBlob,error:downErr}=await supabaseClient.storage.from('teacher-files').download(item.cloud_path);
-            if(downErr)throw downErr;
-            const newId=item.file_id||('cloud_'+Date.now()+'_'+Math.random().toString(36).slice(2));
-            await putAttachment(newId,remoteBlob);
-            item.file_id=newId;
-          }
-        }else{
-          // பழைய சாதனத்தில் மட்டும் உள்ள கோப்புகளை Cloud-க்கு முதன்முறையாகப் பதிவேற்றுக.
+        if(!item.cloud_path){
           const blob=await attachmentBlob(item);
           const safe=(item.filename||'file').replace(/[^a-zA-Z0-9._-]/g,'_');
           const path=`${user.id}/${group}/${item.file_id||Date.now()+'_'+i}_${safe}`;
@@ -329,10 +320,8 @@ async function cloudSync(){
       // After successful upload, the just-saved cloud copy is authoritative for this account.
       data={...data,...cloud};
       persist();
-      render();
     }
-    render();
-    cloudMsg('Cloud ஒத்திசைவு வெற்றிகரமாக முடிந்தது. கைந்நூல்கள், நாட்காட்டி மற்றும் ஆவணங்கள் மீட்டெடுக்கப்பட்டன. கடைசியாக: '+new Date().toLocaleString());
+    cloudMsg('Cloud ஒத்திசைவு வெற்றிகரமாக முடிந்தது. கடைசியாக: '+new Date().toLocaleString());
   }catch(e){
     cloudMsg('Cloud ஒத்திசைவு தோல்வி: '+(e.message||String(e))+' — Supabase SQL அமைப்பைச் சரிபார்க்கவும்.',false);
   }
@@ -348,8 +337,10 @@ async function cloudDownloadAttachment(item){
 
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function refreshCounts(){let c=document.getElementById('counts');if(c)c.textContent=`சேமிப்பு: ${data.plans.length} பாடத்திட்டம் | ${data.notes.length} பாடக்குறிப்பு | ${data.books.length} கைந்நூல் | ${data.calendars.length} நாட்காட்டி`}
+document.getElementById('grade')?.addEventListener('change',()=>{refreshPlanHandbooks();handbookText.value='';units.value='';document.getElementById('handbookStatus').textContent='வகுப்பு மாற்றப்பட்டது. பொருத்தமான கைந்நூலைத் தேர்ந்தெடுக்கவும்.'});
+document.getElementById('planHandbook')?.addEventListener('change',()=>{handbookText.value='';units.value='';document.getElementById('handbookStatus').textContent='தேர்ந்தெடுத்த கைந்நூலை வாசிக்கவும்.'});
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');document.querySelectorAll('.page').forEach(p=>p.classList.add('hidden'));document.getElementById(b.dataset.page).classList.remove('hidden');render()});
-function render(){let p=data.profile;school.value=p.school||'';teacher.value=p.teacher||'';year.value=p.year||'2027';bookList.innerHTML=data.books.map((b,i)=>`<div class="item"><b>${esc(b.name)}</b> – ${esc(b.grade)} <span class="small">(${esc(b.filename)})</span><button class="secondary" onclick="downloadFile('book',${i})">பதிவிறக்கு</button><button class="secondary" onclick="del('books',${i})">நீக்கு</button></div>`).join('');calendarList.innerHTML=data.calendars.map((b,i)=>`<div class="item"><b>${esc(b.name)}</b> (${esc(b.filename)}) <button class="secondary" onclick="downloadFile('calendar',${i})">பதிவிறக்கு</button><button class="secondary" onclick="del('calendars',${i})">நீக்கு</button></div>`).join('');calDates.value=data.dates||'';savedList.innerHTML=[...data.plans.map((x,i)=>({x,type:'plans',i})),...data.notes.map((x,i)=>({x,type:'notes',i}))].reverse().map(o=>`<div class="item"><b>${esc(o.x.title)}</b><p class="small">${esc(o.x.meta)}</p><button class="secondary" onclick="showSaved('${o.type}',${o.i})">திறக்க</button><button class="secondary" onclick="del('${o.type}',${o.i})">நீக்கு</button></div>`).join('')||'<p class="small">இன்னும் ஆவணங்கள் சேமிக்கப்படவில்லை.</p>';refreshCounts()}
+function render(){let p=data.profile;school.value=p.school||'';teacher.value=p.teacher||'';year.value=p.year||'2027';bookList.innerHTML=data.books.map((b,i)=>`<div class="item"><b>${esc(b.name)}</b> – ${esc(b.grade)} <span class="small">(${esc(b.filename)})</span><button class="secondary" onclick="downloadFile('book',${i})">பதிவிறக்கு</button><button class="secondary" onclick="del('books',${i})">நீக்கு</button></div>`).join('');refreshPlanHandbooks();calendarList.innerHTML=data.calendars.map((b,i)=>`<div class="item"><b>${esc(b.name)}</b> (${esc(b.filename)}) <button class="secondary" onclick="downloadFile('calendar',${i})">பதிவிறக்கு</button><button class="secondary" onclick="del('calendars',${i})">நீக்கு</button></div>`).join('');calDates.value=data.dates||'';savedList.innerHTML=[...data.plans.map((x,i)=>({x,type:'plans',i})),...data.notes.map((x,i)=>({x,type:'notes',i}))].reverse().map(o=>`<div class="item"><b>${esc(o.x.title)}</b><p class="small">${esc(o.x.meta)}</p><button class="secondary" onclick="showSaved('${o.type}',${o.i})">திறக்க</button><button class="secondary" onclick="del('${o.type}',${o.i})">நீக்கு</button></div>`).join('')||'<p class="small">இன்னும் ஆவணங்கள் சேமிக்கப்படவில்லை.</p>';refreshCounts()}
 function saveProfile(){data.profile={school:school.value,teacher:teacher.value,year:year.value};persist();profileMsg.textContent=' சேமிக்கப்பட்டது.';if(cloudUser)cloudSync()}
 function baseMeta(){return `${data.profile.school||'பாடசாலை பெயர் குறிப்பிடப்படவில்லை'} | ${data.profile.teacher||'ஆசிரியர் பெயர் குறிப்பிடப்படவில்லை'}`}
 const calendarSummary=`2027 முஸ்லிம் பாடசாலை நாட்காட்டி – BT/BC/Oddamavady Shareef Ali Vidyalaya (பயனர் வழங்கிய புதிய படத்திலிருந்து):
@@ -365,8 +356,61 @@ const primaryStage2Allocation=`முதன்மைநிலை 2 (தரம்
 முஸ்லிம் பாடசாலை நேரம்: திங்கள் முதல் வியாழன் வரை 7.30 காலை–1.30 பிற்பகல்; வெள்ளிக்கிழமை 7.30 காலை–11.00 காலை. ஒவ்வொரு நாளும் மாதிரி 20 நிமிட இடைவேளை சேர்க்கப்பட்டுள்ளது.`;
 const primaryStage2Timetable='வார மாதிரி நேர அட்டவணை (தரம் 3/4):\nதிங்கட்கிழமை\n• 07:30–10:30  தமிழ்மொழி\n• 10:30–10:50  உணவு வேளை / இடைவேளை\n• 10:50–12:50  தமிழ்மொழி\n• 12:50–13:30  கணிதம்\nசெவ்வாய்க்கிழமை\n• 07:30–10:30  கணிதம்\n• 10:30–10:50  உணவு வேளை / இடைவேளை\n• 10:50–12:10  கணிதம்\n• 12:10–13:30  சுற்றாடல் சார்ந்த செயற்பாடுகள்\nபுதன்கிழமை\n• 07:30–10:30  சுற்றாடல் சார்ந்த செயற்பாடுகள்\n• 10:30–10:50  உணவு வேளை / இடைவேளை\n• 10:50–12:30  சுற்றாடல் சார்ந்த செயற்பாடுகள்\n• 12:30–13:30  ஆங்கிலம்\nவியாழக்கிழமை\n• 07:30–09:30  ஆங்கிலம்\n• 09:30–10:30  இரண்டாம் தேசிய மொழி\n• 10:30–10:50  உணவு வேளை / இடைவேளை\n• 10:50–12:05  கலைக்கூட்டமும் சமய அனுட்டானமும்\n• 12:05–13:30  சமயம்\nவெள்ளிக்கிழமை\n• 07:30–08:05  சமயம்\n• 08:05–09:30  உடலியக்கச் செயற்பாடுகள்\n• 09:30–09:50  உணவு வேளை / இடைவேளை\n• 09:50–10:30  உடலியக்கச் செயற்பாடுகள்\n• 10:30–11:00  இணைப்பாடவிதானச் செயற்பாடுகள்';
 function allocationFor(grade){return ['தரம் 3','தரம் 4'].includes(grade)?primaryStage2Allocation:'இந்த நேர ஒதுக்கீடு முதன்மைநிலை 2 (தரம் 3, 4) க்குரியது; பிற தரங்களுக்கு உரிய ஒதுக்கீட்டை தனியாக உள்ளிட வேண்டும்.'}
-function makePlanText(type,grade,subject,term,units,extra){let arr=units.split('\n').map(x=>x.trim()).filter(Boolean);if(!arr.length)arr=['பாட அலகு / தலைப்பைச் சேர்க்கவும்'];let rows=arr.map((u,i)=>`வாரம் ${i+1}: ${u}\n• கற்றல் விளைவு: மாணவர் ${u} தொடர்பான அடிப்படை அறிவையும் திறனையும் வெளிப்படுத்துவர்.\n• கற்பித்தல் செயற்பாடு: முன்அறிவைத் தூண்டுதல், விளக்கம், மாதிரி, வழிகாட்டிய பயிற்சி.\n• மாணவர் செயற்பாடு: அவதானித்தல், கலந்துரையாடல், தனி/குழுச் செயற்பாடு, பயிற்சி.\n• வளங்கள்: பாடநூல், ஆசிரியர் கைந்நூல், பட அட்டைகள், பொருத்தமான கற்றல் உபகரணங்கள்.\n• மதிப்பீடு: வாய்மொழி வினா, செயற்பாட்டு அவதானிப்பு, எழுத்துப் பயிற்சி.`).join('\n\n');return `${type}\n${baseMeta()}\nகல்வியாண்டு: 2027\nவகுப்பு: ${grade} | பாடம்: ${subject} | காலப்பகுதி: ${term}\n\n${allocationFor(grade)}\n\n${['தரம் 3','தரம் 4'].includes(grade)?primaryStage2Timetable:''}\n\n${rows}\n\nநாட்காட்டி / ஆசிரியர் குறிப்புகள்:\n${extra||'உத்தியோகபூர்வ நாட்காட்டியுடன் சரிபார்க்கவும்.'}\n\n2027 நாட்காட்டி அடிப்படை:\n${calendarSummary}\n${data.dates||''}\n\nகுறிப்பு: இது திருத்திப் பயன்படுத்த வேண்டிய மாதிரி. இலங்கை கல்வி அமைச்சின் 2027 பாடத்திட்ட வழிகாட்டி மற்றும் பதிவேற்றிய உத்தியோகபூர்வ நாட்காட்டியுடன் உள்ளடக்கம், வாரங்கள், திகதிகளைச் சரிபார்க்கவும்.`}
-function generatePlan(){let type=planType.value,g=grade.value,s=subject.value,t=term.value,u=units.value,e=planExtra.value;let title=`${g} ${s} – ${type}`;let content=makePlanText(type,g,s,t,u,e);planOutput.classList.remove('hidden');planOutput.innerHTML=`<pre style="white-space:pre-wrap;font:inherit">${esc(content)}</pre><button class="primary" onclick="saveDoc('plans',${JSON.stringify(title)},${JSON.stringify(`${g} | ${s} | ${t}`)},${JSON.stringify(content)})">சேமிக்க</button><button class="secondary" onclick="printText(${JSON.stringify(title)},${JSON.stringify(content)})">அச்சிடு / PDF</button><button class="secondary" onclick="copyText(${JSON.stringify(content)})">நகலெடு</button>`}
+function refreshPlanHandbooks(){
+ const sel=document.getElementById('planHandbook'); if(!sel)return;
+ const old=sel.value; const g=document.getElementById('grade')?.value||'';
+ const matches=data.books.filter(b=>b.grade==='அனைத்து வகுப்புகள்'||!g||b.grade===g);
+ sel.innerHTML='<option value="">-- சேமித்த கைந்நூலைத் தேர்ந்தெடுக்கவும் --</option>'+matches.map(b=>`<option value="${esc(b.id||b.file_id)}">${esc(b.name)} (${esc(b.grade)})</option>`).join('');
+ if(matches.some(b=>(b.id||b.file_id)===old))sel.value=old;
+}
+async function handbookBlob(item){
+ if(item.file_id){const b=await getAttachment(item.file_id);if(b)return b;}
+ if(item.data){const resp=await fetch(item.data);return await resp.blob();}
+ if(item.cloud_path&&supabaseClient){const {data,error}=await supabaseClient.storage.from('teacher-files').createSignedUrl(item.cloud_path,60);if(error)throw error;const resp=await fetch(data.signedUrl);return await resp.blob();}
+ throw new Error('கைந்நூல் கோப்பு உள்ளகச் சேமிப்பிலோ Cloud-இலோ கிடைக்கவில்லை.');
+}
+async function extractHandbookText(item){
+ const blob=await handbookBlob(item); const name=(item.filename||item.name||'').toLowerCase();
+ if(name.endsWith('.pdf')||blob.type==='application/pdf'){
+  if(!window.pdfjsLib)throw new Error('PDF வாசிப்பு நூலகம் இணையத்தில் இருந்து ஏற்றப்படவில்லை. இணைய இணைப்பைச் சரிபார்க்கவும்.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const bytes=new Uint8Array(await blob.arrayBuffer());const pdf=await pdfjsLib.getDocument({data:bytes}).promise;let out=[];
+  for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n);const tc=await page.getTextContent();out.push(tc.items.map(x=>x.str).join(' '));}
+  return out.join('\n');
+ }
+ if(name.endsWith('.docx')||blob.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'){
+  if(!window.mammoth)throw new Error('DOCX வாசிப்பு நூலகம் இணையத்தில் இருந்து ஏற்றப்படவில்லை.');
+  const ab=await blob.arrayBuffer();const result=await mammoth.extractRawText({arrayBuffer:ab});return result.value||'';
+ }
+ if(name.endsWith('.txt')||blob.type.startsWith('text/'))return await blob.text();
+ if(name.endsWith('.doc'))throw new Error('பழைய .doc வடிவத்தை நேரடியாக வாசிக்க முடியாது. அதனை .docx அல்லது PDF ஆக மாற்றிப் பதிவேற்றவும்.');
+ if(/\.(jpg|jpeg|png)$/i.test(name))throw new Error('படக் கோப்பிலிருந்து எழுத்துகளை வாசிக்கும் OCR வசதி இவ்வெளியீட்டில் இல்லை. உரை உள்ள PDF அல்லது DOCX கைந்நூலைப் பயன்படுத்தவும்.');
+ throw new Error('இந்தக் கோப்பு வடிவத்தை வாசிக்க முடியவில்லை. PDF அல்லது DOCX கோப்பைப் பயன்படுத்தவும்.');
+}
+async function loadSelectedHandbook(){
+ const id=planHandbook.value;const status=document.getElementById('handbookStatus');
+ const item=data.books.find(b=>(b.id||b.file_id)===id);if(!item){alert('முதலில் சேமித்த கைந்நூலைத் தேர்ந்தெடுக்கவும்.');return;}
+ status.textContent='கைந்நூல் வாசிக்கப்படுகிறது...';
+ try{const txt=await extractHandbookText(item);if(!txt.trim())throw new Error('இந்தக் கோப்பில் வாசிக்கக்கூடிய உரை இல்லை. ஸ்கேன் செய்யப்பட்ட PDF ஆக இருக்கலாம்.');
+  handbookText.value=txt;const lines=txt.split(/\r?\n/).map(x=>x.trim()).filter(x=>x.length>2);
+  const candidates=lines.filter(x=>x.length<120&&!/^\d+$/.test(x)).slice(0,80);
+  units.value=candidates.join('\n');status.textContent=`வாசிக்கப்பட்டது: ${item.name}. ${txt.length} எழுத்துகள் பெறப்பட்டன. தலைப்புகளைச் சரிபார்த்து தேவையற்ற வரிகளை நீக்கவும்.`;
+ }catch(e){status.textContent='வாசிக்க முடியவில்லை: '+e.message;alert('கைந்நூலை வாசிக்க முடியவில்லை: '+e.message);}
+}
+function makePlanText(type,grade,subject,term,units,extra,sourceName,sourceText){
+ const arr=units.split('\n').map(x=>x.trim()).filter(Boolean);
+ const rows=arr.map((u,i)=>`வாரம் ${i+1}: ${u}`).join('\n');
+ return `${type}\n${baseMeta()}\nகல்வியாண்டு: 2027\nவகுப்பு: ${grade} | பாடம்: ${subject} | காலப்பகுதி: ${term}\n\nஆதார ஆசிரியர் கைந்நூல்: ${sourceName}\n\nகைந்நூலில் இருந்து பெறப்பட்ட தலைப்புகள் (ஆசிரியர் சரிபார்க்க வேண்டும்):\n${rows||'கைந்நூலில் இருந்து தனித்த தலைப்புகள் பிரிக்கப்படவில்லை. கீழுள்ள ஆதார உரையைப் பார்த்து தலைப்புகளைச் சேர்க்கவும்.'}\n\nகைந்நூல் ஆதார உள்ளடக்கம்:\n${sourceText}\n\nபாடசாலை நேர ஒதுக்கீடு:\n${allocationFor(grade)}\n\n${['தரம் 3','தரம் 4'].includes(grade)?primaryStage2Timetable:''}\n\nஆசிரியர் திட்டமிடல் குறிப்புகள்:\n${extra||'பாடசாலை நாட்காட்டி மற்றும் தவணை நாட்களுடன் ஒப்பிட்டு வாரங்களை நிர்ணயிக்கவும்.'}\n\n2027 நாட்காட்டி அடிப்படை:\n${calendarSummary}\n${data.dates||''}\n\nமுக்கிய குறிப்பு: இவ்வெளியீடு தேர்ந்தெடுத்த கைந்நூலிலிருந்து வாசிக்கப்பட்ட உரை மற்றும் தலைப்புகளை ஆதாரமாகக் கொண்ட வேலைத்திட்ட வரைவு. கற்றல் விளைவுகள், கால ஒதுக்கீடு, வரிசை, மதிப்பீடு ஆகியவை கைந்நூல்/ஆசிரியர் வழிகாட்டியுடன் ஆசிரியரால் சரிபார்த்து நிரப்பப்பட வேண்டும். கைந்நூலில் இல்லாத தகவல்கள் தானாக உருவாக்கப்படவில்லை.`;
+}
+async function generatePlan(){
+ const item=data.books.find(b=>(b.id||b.file_id)===planHandbook.value);
+ if(!item){alert('பாடத்திட்டம் தயாரிக்க முதலில் தொடர்புடைய ஆசிரியர் கைந்நூலைத் தேர்ந்தெடுத்து வாசிக்கவும்.');return;}
+ if(!handbookText.value.trim()){await loadSelectedHandbook();if(!handbookText.value.trim())return;}
+ let type=planType.value,g=grade.value,s=subject.value,t=term.value,u=units.value,e=planExtra.value;
+ let title=`${g} ${s} – ${type} (கைந்நூல் அடிப்படை)`;
+ let content=makePlanText(type,g,s,t,u,e,item.name,handbookText.value);
+ planOutput.classList.remove('hidden');planOutput.innerHTML=`<pre style="white-space:pre-wrap;font:inherit">${esc(content)}</pre><button class="primary" onclick="saveDoc('plans',${JSON.stringify(title)},${JSON.stringify(`${g} | ${s} | ${t} | ${item.name}`)},${JSON.stringify(content)})">சேமிக்க</button><button class="secondary" onclick="printText(${JSON.stringify(title)},${JSON.stringify(content)})">அச்சிடு / PDF</button><button class="secondary" onclick="copyText(${JSON.stringify(content)})">நகலெடு</button>`;
+}
 function generateNote(){
  let g=nGrade.value,s=nSubject.value,t=nTerm.value,w=week.value,topicv=topic.value,o=outcomes.value;
  let datev=noteDate.value||'................';
